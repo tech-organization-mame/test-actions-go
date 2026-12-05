@@ -27,8 +27,8 @@
 
 すべて `tech-organization-mame/test-actions-go` の中に作る。どれも main へはマージしない。
 
-| ブランチ | 元 | 内容 | ローカルのコミット |
-|---|---|---|---|
+| ブランチ | 元 | 内容 |
+|---|---|---|
 | review-exp-base | main（e0fb8b3） | inventory パッケージ、ワークフロー review-exp.yml、要約（summarize.jq）とスキーマ、この設計書 | 54a0417＋この設計書 |
 | exp-b-bug | review-exp-base | Bug Detection：ReserveAll を追加（不具合を含む） | 959e8a9 |
 | exp-b-clean | review-exp-base | Clean Review：Restock を追加（不具合なし） | b9929fb |
