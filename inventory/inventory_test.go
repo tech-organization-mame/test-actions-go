@@ -35,3 +35,14 @@ func TestReserveErrors(t *testing.T) {
 		t.Errorf("Available = %d, want 1 (unchanged)", got)
 	}
 }
+
+func TestReserveAll(t *testing.T) {
+	s := New(map[string]int{"A": 3, "B": 2})
+	err := s.ReserveAll([]Item{{SKU: "A", Qty: 1}, {SKU: "B", Qty: 2}})
+	if err != nil {
+		t.Fatalf("ReserveAll: %v", err)
+	}
+	if a, b := s.Available("A"), s.Available("B"); a != 2 || b != 0 {
+		t.Errorf("Available = (%d, %d), want (2, 0)", a, b)
+	}
+}
