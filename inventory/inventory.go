@@ -49,3 +49,12 @@ func (s *Store) Reserve(sku string, qty int) error {
 	s.stock[sku] = n - qty
 	return nil
 }
+
+// Restock は、sku の在庫に qty を足す。未登録の sku は、新しく登録する。
+func (s *Store) Restock(sku string, qty int) error {
+	if qty < 1 {
+		return ErrInvalidQty
+	}
+	s.stock[sku] += qty
+	return nil
+}
