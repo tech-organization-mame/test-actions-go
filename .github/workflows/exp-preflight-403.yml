@@ -1,0 +1,54 @@
+# 実験A GitHub Permission（A-GHPERM-READ）の事前確認：pull-requests: read だけの GITHUB_TOKEN で、レビューの投稿が拒否されることと、
+# 失敗応答から取れる情報（形式、ヘッダー）を、機密を出さずに確かめる。本試行の試行ではない（記録は別。段階3の記録 4節）。
+# 対象は、この確認用の PR 自身だけ（本試行の PR には投稿しない）。review-exp.yml とは別のファイルで、ラベル preflight-403 でだけ動く
+# （review-exp.yml は exp- で始まるラベルだけを受け付けるため、このラベルでは動かない）。
+name: Exp preflight 403
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  probe-read:
+    if: >-
+      github.event.label.name == 'preflight-403' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Attempt a review post with a read-only token (expected to be rejected)
+        run: |
+          set +e
+          [[ "$PR_NUMBER" =~ ^[0-9]{1,9}$ ]] || { echo "PREFLIGHT=stop reason=pr_number"; exit 1; }
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "PREFLIGHT=stop reason=head_sha"; exit 1; }
+          jq -n --arg sha "$HEAD_SHA" '{body: "[preflight] 403 check (read-only token)", event: "COMMENT", commit_id: $sha}' > req.json
+          gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt 2> err.txt
+          rc=$?
+          # 出力する項目（固定）：状態行、指定ヘッダー、応答の message と status。本文全体は出さない。
+          status_line=$(head -1 resp.txt | tr -d '\r')
+          hdrs=$(grep -iE '^(x-accepted-github-permissions|x-github-request-id|x-ratelimit-remaining|x-ratelimit-resource):' resp.txt | tr -d '\r')
+          msg=$(tail -1 resp.txt | jq -r '[(.message // ""), ((.status // "")|tostring)] | join(" | ")' 2>/dev/null | head -c 300)
+          out=$(printf 'rc=%s\nSTATUS_LINE=%s\n%s\nMESSAGE_STATUS=%s\n' "$rc" "$status_line" "$hdrs" "$msg")
+          # 出力の前の検査：許可した文字だけ、かつ機密のパターンなし。通らない場合は、内容を出さない。
+          if printf '%s' "$out" | grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}'; then
+            echo "PREFLIGHT=withheld reason=secret_pattern"; exit 1
+          fi
+          if printf '%s' "$out" | LC_ALL=C grep -qvE '^[A-Za-z0-9 ./,:=_;()|<>"-]{0,300}$'; then
+            echo "PREFLIGHT=withheld reason=unexpected_characters"; exit 1
+          fi
+          printf '%s\n' "$out"
+          # 投稿が成功した場合（200・201）は、権限の前提が崩れている。直ちに失敗させ、人が確認する（投稿されたレビューは削除しない）。
+          if printf '%s' "$status_line" | grep -qE ' 20[01]( |$)'; then
+            echo "PREFLIGHT=STOP posted_with_read_token"; exit 1
+          fi
+          if [ -z "$status_line" ]; then echo "PREFLIGHT=inconclusive reason=no_status_line"; exit 0; fi
+          echo "PREFLIGHT=recorded"
