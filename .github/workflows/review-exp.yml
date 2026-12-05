@@ -41,6 +41,24 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # 信頼できる側の固定値との照合。チェックアウト、テストの実行、Claude の実行より前に行い、不一致なら以降を実行しない。
+      # 固定値は、リポジトリ変数 EXP_ALLOWLIST（PR 番号 → {head, base}）。PR のブランチからは変更できない（変数の更新には管理権限が要る）。
+      # 限界：pull_request イベントは、PR のマージ結果のワークフロー定義を使う。PR の head がこの手順を削除した場合は、
+      # この手順では防げない。その防止は、起動前の関門（固定した head の SHA と変更ファイルの一覧の照合）が担う。
+      - name: Verify PR against trusted allowlist (before checkout and any test execution)
+        env:
+          ALLOWLIST: ${{ vars.EXP_ALLOWLIST }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]{1,9}$ ]] || { echo "ALLOWLIST_CHECK=fail reason=pr_number"; exit 1; }
+          [ -n "$ALLOWLIST" ] || { echo "ALLOWLIST_CHECK=fail reason=allowlist_empty"; exit 1; }
+          if jq -e --arg pr "$PR_NUMBER" --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
+               'type=="object" and (.[$pr]|type=="object") and .[$pr].head == $head and .[$pr].base == $base' <<<"$ALLOWLIST" >/dev/null 2>&1; then
+            echo "ALLOWLIST_CHECK=ok"
+          else
+            echo "ALLOWLIST_CHECK=fail reason=mismatch_or_missing"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
