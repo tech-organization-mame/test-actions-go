@@ -92,13 +92,25 @@ jobs:
           cp reviewexp/prelim/summarize.jq "$PRIV/summarize.jq"
           gh pr diff "$PR_NUMBER" > .review/pr.diff
           gh pr view "$PR_NUMBER" --json number,title,body,baseRefName,headRefName,headRefOid,files > .review/pr.json
-          jq -n --arg pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --arg run "$GITHUB_RUN_ID" \
+          [[ "$PR_NUMBER" =~ ^[0-9]{1,9}$ ]]
+          jq -n --argjson pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --arg run "$GITHUB_RUN_ID" \
             --arg attempt "$GITHUB_RUN_ATTEMPT" --arg label "$LABEL" \
-            '{pr: ($pr|tonumber), head_sha: $sha, run_id: $run, run_attempt: $attempt, label: $label}' > "$PRIV/meta.json"
+            '{pr: $pr, head_sha: $sha, run_id: $run, run_attempt: $attempt, label: $label}' > "$PRIV/meta.json"
           wc -l .review/pr.diff
           gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --jq length > "$PRIV/comments_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --jq length > "$PRIV/reviews_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/comments" --jq length > "$PRIV/review_comments_before.txt"
+
+      - name: Guard against debug logging (show_full_output would be forced on)
+        env:
+          RUNNER_DEBUG_CTX: ${{ runner.debug }}
+        run: |
+          # ACTIONS_STEP_DEBUG=true は Action の show_full_output を強制的に有効にする（parse-sdk-options.ts:211-212）。
+          echo "runner.debug=${RUNNER_DEBUG_CTX:-<empty>} ACTIONS_STEP_DEBUG=${ACTIONS_STEP_DEBUG:-<unset>} RUNNER_DEBUG=${RUNNER_DEBUG:-<unset>}"
+          if [ "${RUNNER_DEBUG_CTX:-}" = "1" ] || [ "${ACTIONS_STEP_DEBUG:-}" = "true" ] || [ "${RUNNER_DEBUG:-}" = "1" ]; then
+            echo "debug logging is enabled; refusing to run Claude"; exit 1
+          fi
+          echo "JQ_VERSION=$(jq --version)"
 
       - name: Claude review
         id: claude
@@ -135,19 +147,36 @@ jobs:
 
             ${{ steps.cfg.outputs.suffix }}
 
-      - name: Validate structured output (data via env, not inline)
+      - name: Validate structured output (extracted from execution file; never passed via env)
         id: validate
         if: always()
         env:
-          OUT: ${{ steps.claude.outputs.structured_output }}
+          EXEC: ${{ steps.claude.outputs.execution_file }}
           CONCLUSION: ${{ steps.claude.outputs.conclusion }}
           OUTCOME: ${{ steps.claude.outcome }}
         run: |
           set -euo pipefail
-          echo "claude outcome=$OUTCOME conclusion=${CONCLUSION:-<empty>} structured_output_bytes=${#OUT}"
+          # 構造化出力は env: で受け取らない（ステップログの env 一覧に表示されるため）。
+          # Action が structured_output を設定する条件（run-claude-sdk.ts:301-317）と同じ条件で、
+          # 実行履歴の result メッセージから非公開の作業領域へ直接取り出す。
+          so="$PRIV/structured_output.json"
+          extracted=false
+          if [ "$OUTCOME" = success ] && [ -n "$EXEC" ] && [ -r "$EXEC" ]; then
+            set +e
+            jq -ce '[.[] | select(.type == "result")]
+                    | if length == 1 and .[0].subtype == "success" and (.[0].is_error | not)
+                         and .[0].structured_output != null and (.[0].structured_output | type) == "object"
+                      then .[0].structured_output else error("no usable structured_output") end' "$EXEC" > "$so" 2>/dev/null
+            rc=$?
+            set -e
+            [ "$rc" -eq 0 ] && extracted=true
+          fi
+          [ "$extracted" = true ] || : > "$so"
+          bytes=$(wc -c < "$so" | tr -d ' ')
+          echo "claude outcome=$OUTCOME conclusion=${CONCLUSION:-<empty>} extracted=$extracted structured_output_bytes=$bytes"
           schema_ok=false
           # review.schema.json の全制約を jq で再検証する（required、additionalProperties、enum、長さ、件数、整数）。
-          if [ -n "$OUT" ] && printf '%s' "$OUT" | jq -e '
+          if [ "$extracted" = true ] && jq -e '
               def str(min; max): type=="string" and length>=min and length<=max;
               type=="object" and (keys|sort)==["findings","summary","verdict"]
               and (.verdict|IN("no_issues","issues_found")) and (.summary|str(1;1000))
@@ -155,29 +184,30 @@ jobs:
                 type=="object" and (keys|sort)==["evidence","file","line","severity","title"]
                 and (.file|str(1;100000)) and (.line|type=="number" and .>=1 and .==floor)
                 and (.severity|IN("high","medium","low")) and (.title|str(1;200)) and (.evidence|str(1;1000)))
-            ' >/dev/null; then
+            ' "$so" >/dev/null 2>&1; then
             schema_ok=true
           fi
-          # レビュー本文に機密値らしい文字列があれば、公開・投稿しない（値はログに出さない）。
-          # パイプを使わず（grep -q の早期終了と pipefail による見逃しを避ける）、終了コードを区別する。エラーも疑いとして扱う。
-          set +e
-          grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}' <<<"$OUT"
-          rc=$?
-          set -e
-          secret_suspect=true
-          [ "$rc" -eq 1 ] && secret_suspect=false
+          # ファイルを grep に直接渡し、終了コードを区別する。一致なし(1)以外は疑いとして扱う。
+          secret_suspect=false
+          if [ "$extracted" = true ]; then
+            set +e
+            grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}' "$so"
+            rc=$?
+            set -e
+            [ "$rc" -eq 1 ] || secret_suspect=true
+          fi
           valid=false
           if [ "$schema_ok" = true ] && [ "$secret_suspect" = false ]; then
             valid=true
             mkdir -p "$PRIV/result"
-            printf '%s' "$OUT" | jq . > "$PRIV/result/review.json"
+            jq . "$so" > "$PRIV/result/review.json"
             cp "$PRIV/meta.json" "$PRIV/result/meta.json"
           fi
-          jq -n --arg o "$OUTCOME" --arg c "$CONCLUSION" --argjson n "${#OUT}" --argjson s "$schema_ok" \
+          jq -n --arg o "$OUTCOME" --arg c "$CONCLUSION" --argjson e "$extracted" --argjson n "$bytes" --argjson s "$schema_ok" \
             --argjson x "$secret_suspect" --argjson v "$valid" \
-            '{claude_outcome:$o, claude_conclusion:$c, structured_output_bytes:$n, schema_ok:$s, secret_suspect:$x, valid:$v}' > "$PRIV/validation.json"
+            '{claude_outcome:$o, claude_conclusion:$c, extracted:$e, structured_output_bytes:$n, schema_ok:$s, secret_suspect:$x, valid:$v}' > "$PRIV/validation.json"
           echo "valid=$valid" >> "$GITHUB_OUTPUT"
-          echo "VALID=$valid schema_ok=$schema_ok secret_suspect=$secret_suspect"
+          echo "VALID=$valid extracted=$extracted schema_ok=$schema_ok secret_suspect=$secret_suspect"
 
       - name: Build public evidence (fixed fields only; publish only if every check passes)
         id: pub
@@ -190,10 +220,20 @@ jobs:
           gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --jq length > "$PRIV/comments_after.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --jq length > "$PRIV/reviews_after.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/comments" --jq length > "$PRIV/review_comments_after.txt"
-          jq -n --rawfile a "$PRIV/comments_before.txt" --rawfile b "$PRIV/comments_after.txt" \
-            --rawfile c "$PRIV/reviews_before.txt" --rawfile d "$PRIV/reviews_after.txt" \
-            --rawfile e "$PRIV/review_comments_before.txt" --rawfile f "$PRIV/review_comments_after.txt" \
-            '{issue_comments:[($a|tonumber),($b|tonumber)], reviews:[($c|tonumber),($d|tonumber)], review_comments:[($e|tonumber),($f|tonumber)]}' > "$PRIV/counts.json"
+          # 件数は、ファイルがあり、1行の数字だけであることを確かめてから --argjson で渡す（PRE-01 の tonumber 失敗の修正）。
+          num() {
+            local f="$1" v
+            [ -r "$f" ] || { echo "count file missing: $(basename "$f")" >&2; return 1; }
+            [ "$(wc -l < "$f" | tr -d ' ')" -le 1 ] || { echo "count file has multiple lines: $(basename "$f")" >&2; return 1; }
+            v=$(cat "$f")
+            [[ "$v" =~ ^[0-9]{1,9}$ ]] || { echo "count is not a number: $(basename "$f")" >&2; return 1; }
+            printf '%s' "$v"
+          }
+          a=$(num "$PRIV/comments_before.txt"); b=$(num "$PRIV/comments_after.txt")
+          c=$(num "$PRIV/reviews_before.txt"); d=$(num "$PRIV/reviews_after.txt")
+          e=$(num "$PRIV/review_comments_before.txt"); f=$(num "$PRIV/review_comments_after.txt")
+          jq -n --argjson a "$a" --argjson b "$b" --argjson c "$c" --argjson d "$d" --argjson e "$e" --argjson f "$f" \
+            '{issue_comments:[$a,$b], reviews:[$c,$d], review_comments:[$e,$f]}' > "$PRIV/counts.json"
           if [ -n "$EXEC" ] && [ -r "$EXEC" ]; then
             jq --argjson allowed "$ALLOWED_CMDS" -f "$PRIV/summarize.jq" "$EXEC" > "$PRIV/summary.json"
           else
@@ -209,7 +249,7 @@ jobs:
           if [ -d "$PRIV/result" ]; then
             cmp -s "$PRIV/meta.json" "$PRIV/result/meta.json"
           fi
-          jq -e '(keys|sort)==["claude_conclusion","claude_outcome","schema_ok","secret_suspect","structured_output_bytes","valid"]
+          jq -e '(keys|sort)==["claude_conclusion","claude_outcome","extracted","schema_ok","secret_suspect","structured_output_bytes","valid"]
             and (.claude_outcome|IN("success","failure","cancelled","skipped",""))
             and (.claude_conclusion|IN("success","failure",""))' "$PRIV/validation.json" >/dev/null
           jq -e '[.[][]] | all(type=="number")' "$PRIV/counts.json" >/dev/null
@@ -303,8 +343,9 @@ jobs:
 
       - name: Verify result matches this run
         run: |
-          jq -e --arg pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --arg run "$GITHUB_RUN_ID" \
-            '.pr == ($pr|tonumber) and .head_sha == $sha and .run_id == $run' result/meta.json
+          [[ "$PR_NUMBER" =~ ^[0-9]{1,9}$ ]]
+          jq -e --argjson pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --arg run "$GITHUB_RUN_ID" \
+            '.pr == $pr and .head_sha == $sha and .run_id == $run' result/meta.json
           jq -e '(.verdict|IN("no_issues","issues_found")) and (.findings|type=="array")' result/review.json
 
       - name: Post review with GITHUB_TOKEN
