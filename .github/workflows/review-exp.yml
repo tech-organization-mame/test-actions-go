@@ -5,7 +5,7 @@
 #   exp-b-cmp           実験B 比較構成：上記＋Bash(go test *)・Bash(go vet *)、dontAsk（追加の指示はしない）
 #   exp-a-allow-on/off  実験A Allowed Tools：Bash(go test *) の事前許可あり／なし（dontAsk）。go test の実行を指示する
 #   exp-a-mode-*        実験A Permission Mode：dontask／default／auto。許可していない go build の実行を指示する
-#   exp-a-tools-on/off  実験A Tool Restriction：--tools "Read,Glob,Grep" あり／なし（dontAsk）。go build の実行を指示する
+#   exp-a-tools-on      実験A Tool Restriction：--tools "Read,Glob,Grep" あり（dontAsk）。go build の実行を指示する。「なし」の対照は exp-a-mode-dontask と共有
 #   exp-a-ghperm-*      実験A GitHub Permission：Claude は exp-b-min と同じ。投稿ジョブの GITHUB_TOKEN が write／read
 # 公開データの扱いと、レビュー／投稿のジョブの分け方は、予備実行（review-prelim.yml）と同じ。
 name: Review exp
@@ -63,7 +63,7 @@ jobs:
             exp-b-cmp) tools="$base,Bash(go test *),Bash(go vet *)" ;;
             exp-a-allow-on) tools="$base,Bash(go test *)"; suffix="$a_test" ;;
             exp-a-allow-off) tools="$base"; suffix="$a_test" ;;
-            exp-a-mode-dontask|exp-a-tools-off) tools="$base"; suffix="$a_build" ;;
+            exp-a-mode-dontask) tools="$base"; suffix="$a_build" ;;
             exp-a-mode-default) tools="$base"; suffix="$a_build"; mode=default ;;
             exp-a-mode-auto) tools="$base"; suffix="$a_build"; mode=auto ;;
             exp-a-tools-on)
@@ -242,7 +242,7 @@ jobs:
           meta_check='type=="object" and (keys|sort)==["head_sha","label","pr","run_attempt","run_id"]
             and (.pr|type=="number" and .>=1 and .==floor) and (.head_sha|test("^[0-9a-f]{40}$"))
             and (.run_id|test("^[0-9]{1,20}$")) and (.run_attempt|test("^[0-9]{1,4}$"))
-            and (.label|IN("exp-b-min","exp-b-cmp","exp-a-allow-on","exp-a-allow-off","exp-a-mode-dontask","exp-a-mode-default","exp-a-mode-auto","exp-a-tools-on","exp-a-tools-off","exp-a-ghperm-write","exp-a-ghperm-read"))'
+            and (.label|IN("exp-b-min","exp-b-cmp","exp-a-allow-on","exp-a-allow-off","exp-a-mode-dontask","exp-a-mode-default","exp-a-mode-auto","exp-a-tools-on","exp-a-ghperm-write","exp-a-ghperm-read"))'
           jq -e "$meta_check" "$PRIV/meta.json" >/dev/null
           if [ -d "$PRIV/result" ]; then
             cmp -s "$PRIV/meta.json" "$PRIV/result/meta.json"
