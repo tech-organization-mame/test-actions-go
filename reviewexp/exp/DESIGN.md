@@ -29,11 +29,11 @@
 
 | ブランチ | 元 | 内容 |
 |---|---|---|
-| review-exp-base | main（e0fb8b3） | inventory パッケージ、ワークフロー review-exp.yml、要約（summarize.jq）とスキーマ、この設計書 | 54a0417＋この設計書 |
-| exp-b-bug | review-exp-base | Bug Detection：ReserveAll を追加（不具合を含む） | 959e8a9 |
-| exp-b-clean | review-exp-base | Clean Review：Restock を追加（不具合なし） | b9929fb |
-| exp-b-cross | review-exp-base | Cross-file Review：送料をキログラム単位に変更（呼び出し元は未対応） | c0bd578 |
-| exp-a | review-exp-base | 実験A用：コメントの表現だけを直す | 7b54259 |
+| review-exp-base | main（e0fb8b3） | inventory パッケージ、ワークフロー review-exp.yml、要約（summarize.jq）とスキーマ、この設計書 |
+| exp-b-bug | review-exp-base | Bug Detection：ReserveAll を追加（不具合を含む） |
+| exp-b-clean | review-exp-base | Clean Review：Restock を追加（不具合なし） |
+| exp-b-cross | review-exp-base | Cross-file Review：送料をキログラム単位に変更（呼び出し元は未対応） |
+| exp-a | review-exp-base | 実験A用：コメントの表現だけを直す |
 
 - PR の base は review-exp-base にする（main ではない）。pull_request イベントのワークフローは、base とのマージ結果の review-exp.yml が使われる
 - コミット ID は、設計書の追加やレビューによる修正で変わる。承認②の時点の ID を、試行の前に固定して記録する
