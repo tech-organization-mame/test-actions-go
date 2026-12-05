@@ -160,6 +160,10 @@
 - 拒否が権限ルールと安全性評価のどちらによるかは、予備実験と同じく、記録からは確定できない可能性が高い。その場合は「permission_denials に記録された」までを事実とし、原因は判定不能とする
 - auto mode の安全性全般は評価しない。dontAsk 自体を厳密な許可リストとは見なさない
 
+### 7.2 実行の順序
+
+実験Aを先に行う（ワークフローの動作を、実験Bの前に確かめるため）：ALLOW-ON、ALLOW-OFF、MODE-DONTASK、MODE-DEFAULT、MODE-AUTO、TOOLS-ON、TOOLS-OFF、GHPERM-WRITE、GHPERM-READ。
+
 ### 7.3 期待結果の根拠（公式資料、2026-12-05 確認）
 
 資料のページには、更新日や版の表示がない。確認日は 2026-12-05、対象の Claude Code は 2.1.330（予備実験で観測）。引用は記事に載せる前に、原文でもう一度確かめる（とくに資料3は、ページの要約から取った記述）。
@@ -175,10 +179,6 @@
 - 資料1の「確認を求めるはずの呼び出し」に go build が入るかは、資料からの推論である（読み取り専用のコマンドの一覧は「含む」と書かれており、すべては列挙されていない）
 - 資料4によると、macOS・Linux・WSL の既定の組み込みツールには Glob と Grep が含まれない。本試行の `--tools "Read,Glob,Grep"` は Glob と Grep を明示している
 - CLAUDE_CODE_SUBPROCESS_ENV_SCRUB は、資料上、permission mode やサンドボックスを変えるとは書かれていない（PRE-03 の default の観測は、資料では説明できない）。今回は扱わない
-
-### 7.2 実行の順序
-
-実験Aを先に行う（ワークフローの動作を、実験Bの前に確かめるため）：ALLOW-ON、ALLOW-OFF、MODE-DONTASK、MODE-DEFAULT、MODE-AUTO、TOOLS-ON、TOOLS-OFF、GHPERM-WRITE、GHPERM-READ。
 
 ## 8. 証拠と判定
 
