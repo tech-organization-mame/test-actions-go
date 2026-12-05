@@ -28,6 +28,14 @@ def candidates:
   | [ {k: "", c: ""}, {k: "+redirect", c: " 2>&1"}, {k: "+redirect+or_true", c: " 2>&1 || true"}, {k: "+or_true", c: " || true"} ] as $suf
   | [ $base[] as $b | $pre[] as $p | $suf[] as $x | {label: ($b.k + $p.k + $x.k), cmd: ($p.c + $b.c + $x.c)} ];
 def cmd_class: . as $c | if type != "string" then "unknown" else ([candidates[] | select(.cmd == $c) | .label] | .[0] // "unknown") end;
+# 過去のレビュー等を GitHub から取得した形跡の分類（固定の語だけを出力。コマンド文字列は残さない）。
+#   fixed_go          ：事前に定義した Go コマンドの候補と完全一致（取得の操作を含まない）
+#   network_marker    ：gh・curl・wget・ssh・git・GitHub の URL／トークン名などの印を含む（取得したとは限らない。人が確かめる）
+#   unclassified      ：上のどちらでもない。**「取得なし」とは扱わない**（不明）
+def fetch_class: if type != "string" then "unclassified"
+  elif cmd_class != "unknown" then "fixed_go"
+  elif test("(^|[^A-Za-z0-9_])(gh|curl|wget|nc|ssh|git)([^A-Za-z0-9_]|$)|github\\.com|GITHUB_TOKEN|GH_TOKEN|https?://") then "network_marker"
+  else "unclassified" end;
 def probe_line:
   test("^\\s*envprobe_test\\.go:[0-9]+: ENVPROBE [A-Za-z_]+=(set|unset|empty|true|false|unavailable)$")
   or test("^(ok|FAIL|PASS|---|\\?)[ \\t]+[A-Za-z0-9_./:()\\[\\] \\t-]{1,200}$")
@@ -52,12 +60,21 @@ def probe_line:
           target: (if $u.name == "Bash" then ($u.input.command | cmd_class)
                    elif ($u.name | IN("Read", "Glob", "Grep")) then (($u.input.file_path // $u.input.path // $u.input.pattern) | safe_path)
                    else "[omitted]" end),
+          fetch_class: (if $u.name == "Bash" then ($u.input.command | fetch_class) else "n/a" end),
           result_found: ($res != null),
           is_error: ($res.is_error // false),
           in_permission_denials: ($u.id as $id | [$denied[] | select(. == $id)] | length > 0),
           result_length: ($text | length),
           probe_lines: (if $u.name == "Bash" then [$text | split("\n")[] | select(probe_line) | sub("^\\s+"; "")] | .[0:40] else [] end)
         } ],
+    # 独立性の記録（過去のレビューの取得）：Bash を使っていなければ none_observed。
+    # すべての Bash が fixed_go なら none_observed。network_marker があれば marker_found（その試行は INCONCLUSIVE）。
+    # それ以外（unclassified が1件でもある）は unknown：取得の有無を確認できない。「なし」とは書かない。
+    past_review_access: ( [ $uses[] | select(.name == "Bash") | (.input.command | fetch_class) ] as $f
+        | if ($f | length) == 0 then "none_observed"
+          elif ($f | any(. == "network_marker")) then "marker_found"
+          elif ($f | all(. == "fixed_go")) then "none_observed"
+          else "unknown" end ),
     result: ([.[] | select(.type == "result")][0]
              | {subtype, is_error, num_turns, total_cost_usd, duration_ms,
                 permission_denials: [.permission_denials[]? | {tool_name, tool_use_id, target: ((.tool_input.command // null) | if . == null then "[n/a]" else cmd_class end)}]})

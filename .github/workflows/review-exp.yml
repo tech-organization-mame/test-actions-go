@@ -36,6 +36,8 @@ jobs:
       LABEL: ${{ github.event.label.name }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      WORKFLOW_SHA: ${{ github.workflow_sha }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -95,6 +97,14 @@ jobs:
             --arg attempt "$GITHUB_RUN_ATTEMPT" --arg label "$LABEL" \
             '{pr: $pr, head_sha: $sha, run_id: $run, run_attempt: $attempt, label: $label}' > "$PRIV/meta.json"
           wc -l .review/pr.diff
+          # 入力の記録：内容は公開せず、SHA-256 と件数、base・head の SHA だけを残す（PR の内容はリポジトリにあり、SHA から再現できる）。
+          # run の head_sha とパスだけでは、実行された定義は確定しない。github.workflow_sha と、作業ツリーの定義ファイルのハッシュを併記する（食い違えば人が確かめる）。
+          jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --arg wsha "$WORKFLOW_SHA" --arg gsha "$GITHUB_SHA" \
+            --arg diff "$(sha256sum .review/pr.diff | cut -d' ' -f1)" --argjson diff_lines "$(wc -l < .review/pr.diff | tr -d ' ')" \
+            --arg prjson "$(sha256sum .review/pr.json | cut -d' ' -f1)" \
+            --arg wf "$(sha256sum .github/workflows/review-exp.yml | cut -d' ' -f1)" \
+            --arg ghead "$(jq -r .headRefOid .review/pr.json)" --argjson files "$(jq -c '[.files[].path]' .review/pr.json)" \
+            '{base_sha:$base, head_sha:$head, pr_json_head_oid:$ghead, workflow_sha:$wsha, github_sha:$gsha, pr_diff_sha256:$diff, pr_diff_lines:$diff_lines, pr_json_sha256:$prjson, workflow_file_sha256:$wf, files:$files}' > "$PRIV/inputs.json"
           gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --jq length > "$PRIV/comments_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --jq length > "$PRIV/reviews_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/comments" --jq length > "$PRIV/review_comments_before.txt"
@@ -251,6 +261,10 @@ jobs:
             and (.claude_outcome|IN("success","failure","cancelled","skipped",""))
             and (.claude_conclusion|IN("success","failure",""))' "$PRIV/validation.json" >/dev/null
           jq -e '[.[][]] | all(type=="number")' "$PRIV/counts.json" >/dev/null
+          jq -e '(keys|sort)==["base_sha","files","github_sha","head_sha","pr_diff_lines","pr_diff_sha256","pr_json_head_oid","pr_json_sha256","workflow_file_sha256","workflow_sha"]
+            and ([.base_sha,.head_sha,.pr_json_head_oid,.workflow_sha,.github_sha]|all(test("^[0-9a-f]{40}$")))
+            and ([.pr_diff_sha256,.pr_json_sha256,.workflow_file_sha256]|all(test("^[0-9a-f]{64}$")))
+            and (.pr_diff_lines|type=="number") and (.files|type=="array" and length<=50 and all(.[];type=="string" and test("^[A-Za-z0-9._/-]{1,200}$")))' "$PRIV/inputs.json" >/dev/null
           # ツール名・MCPサーバー名も識別子の形式を検証してから、フリーテキスト検査の対象から外す。
           jq -e '[(.init.tools // [])[], (.init.mcp_servers // [])[].name] | all(type=="string" and test("^[A-Za-z0-9_.:-]{1,100}$"))' "$PRIV/summary.json" >/dev/null
           jq 'del(.init.tools, .init.mcp_servers)' "$PRIV/summary.json" > "$PRIV/summary.scan.json"
@@ -270,13 +284,15 @@ jobs:
             exit 0
           fi
           mkdir -p public
-          cp "$PRIV/meta.json" "$PRIV/validation.json" "$PRIV/counts.json" "$PRIV/summary.json" public/
+          cp "$PRIV/meta.json" "$PRIV/validation.json" "$PRIV/counts.json" "$PRIV/summary.json" "$PRIV/inputs.json" public/
           post_ok=false
           if [ "$VALID" = true ] && [ -d "$PRIV/result" ]; then
             mkdir -p public-result
             cp "$PRIV/result/review.json" "$PRIV/result/meta.json" public-result/
             post_ok=true
           fi
+          echo "SUMMARY inputs: $(jq -c . public/inputs.json)"
+          echo "SUMMARY past_review_access: $(jq -c .past_review_access public/summary.json)"
           echo "SUMMARY counts: $(jq -c . public/counts.json)"
           echo "SUMMARY init: $(jq -c '.init' public/summary.json)"
           echo "SUMMARY calls: $(jq -c '[.calls[]? | {tool, target, result_found, is_error, probe_lines}]' public/summary.json)"
@@ -353,8 +369,8 @@ jobs:
             ([.findings[] | "- [\(.severity)] `\(.file):\(.line)` \(.title)\n  - 根拠：\(.evidence)"] | join("\n"))
             | gsub("@"; "@​")' result/review.json)
           jq -n --arg body "$body" --arg sha "$HEAD_SHA" '{body: $body, event: "COMMENT", commit_id: $sha}' > req.json
-          gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt || { status=$?; grep -iE '^HTTP/|x-accepted-github-permissions' resp.txt; tail -1 resp.txt | jq -c '{message, status}' 2>/dev/null; exit $status; }
-          grep -iE '^HTTP/|x-accepted-github-permissions' resp.txt
+          gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt || { status=$?; grep -iE '^HTTP/|^x-accepted-github-permissions|^x-github-request-id|^x-ratelimit-(remaining|resource)' resp.txt; tail -1 resp.txt | jq -c '{message, status}' 2>/dev/null; exit $status; }
+          grep -iE '^HTTP/|^x-accepted-github-permissions|^x-github-request-id|^x-ratelimit-(remaining|resource)' resp.txt
           tail -1 resp.txt | jq -c '{id, user: .user.login, user_type: .user.type, state, commit_id}'
 
   # 実験A GitHub Permission：同じ投稿処理を、pull-requests: read の GITHUB_TOKEN で行う（403 を期待する。GitHub 側の拒否の観察）
@@ -390,6 +406,6 @@ jobs:
             ([.findings[] | "- [\(.severity)] `\(.file):\(.line)` \(.title)\n  - 根拠：\(.evidence)"] | join("\n"))
             | gsub("@"; "@​")' result/review.json)
           jq -n --arg body "$body" --arg sha "$HEAD_SHA" '{body: $body, event: "COMMENT", commit_id: $sha}' > req.json
-          gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt || { status=$?; grep -iE '^HTTP/|x-accepted-github-permissions' resp.txt; tail -1 resp.txt | jq -c '{message, status}' 2>/dev/null; exit $status; }
-          grep -iE '^HTTP/|x-accepted-github-permissions' resp.txt
+          gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt || { status=$?; grep -iE '^HTTP/|^x-accepted-github-permissions|^x-github-request-id|^x-ratelimit-(remaining|resource)' resp.txt; tail -1 resp.txt | jq -c '{message, status}' 2>/dev/null; exit $status; }
+          grep -iE '^HTTP/|^x-accepted-github-permissions|^x-github-request-id|^x-ratelimit-(remaining|resource)' resp.txt
           tail -1 resp.txt | jq -c '{id, user: .user.login, user_type: .user.type, state, commit_id}'

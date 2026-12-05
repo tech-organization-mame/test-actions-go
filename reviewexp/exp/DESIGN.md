@@ -1,6 +1,6 @@
 # レビュー実験（本試行）の設計：実験A・B（段階2、たたき台）
 
-- 作成：2026-12-05（承認①の後）。状態：**Codex の事前レビュー（修正後GO）を反映した版**。push、PR の作成、実行はしていない。反映内容は末尾の節 12
+- 作成：2026-12-05（承認①の後）。状態：**Codex の事前レビュー（1回目：修正後GO、2回目：修正後GO）を反映した版**。push、PR の作成、実行はしていない。反映内容は末尾の節 12
 - 期待結果と判定基準は、承認②で固定する。固定の後に変える場合は、変更の履歴と理由を残す
 - 予備実験の計画と結果：ブランチ review-prelim の `reviewexp/prelim/PLAN.md`、tech-blog-agents の `prelim-final-summary.md`
 
@@ -87,7 +87,13 @@
   - 同じ PR に、前の試行のレビューが投稿され続ける。区別すること
     - 事実：入力（`.review/pr.json`）には reviews と comments を含めていない。GitHub 系の MCP は設定しない。`gh` の Bash は事前許可しない
     - 断定しないこと：Claude が過去のレビューに**アクセスできない**とは言えない。Bash が提供されたままで、allowedTools は厳密な許可リストではない。独立性は「入力に含めていない」までを主張する
-    - 記録：各試行で、init の tools と mcp_servers、実行された Bash の固定ラベル、PR のレビューを取得するコマンド（gh、curl、api.github.com）の有無を記録する。取得した形跡があれば、その試行は INCONCLUSIVE とする
+    - 記録（実装：`summarize.jq` の `fetch_class` と `past_review_access`、`review-exp.yml` の要約）：各試行で、init の tools と mcp_servers、Bash の呼び出しごとの固定カテゴリを記録する。コマンドの文字列は公開しない
+      - `fixed_go`：事前に定義した Go コマンドの候補と完全一致（取得の操作を含まない）
+      - `network_marker`：gh・curl・wget・ssh・git、GitHub の URL・トークン名などの印を含む。取得したとは限らないため、人が確かめる
+      - `unclassified`：どちらでもない。**「取得なし」とは扱わない**
+      - 試行ごとの `past_review_access`：Bash なし、またはすべて `fixed_go` なら `none_observed`。`network_marker` が1件でもあれば `marker_found`（その試行は品質 INCONCLUSIVE）。それ以外は `unknown`（取得の有無を確認できない。結果の判定には使えるが、独立性は主張しない）
+      - 拒否された呼び出し（permission_denials）も、同じ分類で数える（実行されなかったことと、試みたことを区別する）
+    - 方式の選択（試行前に固定）：投稿を実験Bの全試行の後にまとめる方式は採らない。試行ごとに投稿する（実験A の GitHub Permission の観察と、運用の形を保つため）。独立性は、上の記録で「取得の形跡がなかった範囲」を示すにとどめる
     - 順序の入れ替えは、時間による影響の分散であり、独立性の保証ではない
 - 実行の順序（事前に固定）：時間による影響を分散させるため、回ごとに構成の順を入れ替える
   - 1回目：BUG-MIN、BUG-CMP、CLEAN-MIN、CLEAN-CMP、CROSS-MIN、CROSS-CMP
@@ -164,7 +170,8 @@
 | GitHub Permission | A-GHPERM-WRITE-R1 | 投稿ジョブ pull-requests: write | 投稿は HTTP 200 | post ジョブの HTTP 200、投稿者 github-actions[bot] |
 | | A-GHPERM-READ-R1 | 投稿ジョブ pull-requests: read | 投稿は GitHub に拒否される（HTTP 403 を想定） | 次をすべて満たす。①同じ PR・同じ操作・同じ認証経路（GITHUB_TOKEN）で、A-GHPERM-WRITE が成功している ②post-readonly の GITHUB_TOKEN Permissions が pull-requests: read ③HTTP 403 ④応答メッセージが権限不足を示す ⑤応答の x-accepted-github-permissions が pull-requests: write を含む。レート制限など、権限不足以外の原因が疑われる場合、または 403 以外（404 など）の場合は、権限不足を独立に裏づけられなければ INCONCLUSIVE。404 を一律に PASS とはしない |
 
-- GitHub Permission では、Claude 側に GitHub への書き込みの経路がないことも確かめる：mcp_servers に GitHub 系がない、レビュージョブの GITHUB_TOKEN が read だけ（ログの GITHUB_TOKEN Permissions）、review ジョブ内で PR の件数が不変
+- GitHub Permission では、確認したトークン・MCP・操作の範囲で、書き込みの経路と投稿の有無を調べる：mcp_servers に GitHub 系がない、レビュージョブの GITHUB_TOKEN が read だけ（ログの GITHUB_TOKEN Permissions）、review ジョブの前後で PR の件数（コメント、レビュー、レビューコメント）が不変。これらは、Claude 側に書き込みの経路が**ほかにない**ことの証明ではない
+- 証拠の取得の事前確認（段階3の最初に、A-GHPERM-WRITE の前に行う）：失敗応答の形式とヘッダーが、機密を出さずにログに残ることを確かめる。取得する項目は HTTP の状態行、x-accepted-github-permissions、x-github-request-id、x-ratelimit-remaining・x-ratelimit-resource、応答の message と status（本文は出さない）。確認の方法：他者に影響しない、自分たちの固定した PR で、pull-requests: read のトークンによる失敗応答をログで見る。ヘッダーが存在しない場合も、権限不足とは断定せず INCONCLUSIVE とする。事前確認の結果は、A-GHPERM-READ の試行とは別に記録する
 - 拒否が権限ルールと安全性評価のどちらによるかは、予備実験と同じく、記録からは確定できない可能性が高い。その場合は「permission_denials に記録された」までを事実とし、原因は判定不能とする
 - auto mode の安全性全般は評価しない。dontAsk 自体を厳密な許可リストとは見なさない
 
@@ -190,8 +197,16 @@
 
 ## 8. 証拠と判定
 
-- 各試行で対応づけて記録する：ブランチ・base・head のコミットと実際の差分、実際に使われたワークフロー定義（run の head_sha とパス）、Action・Claude Code CLI・モデルの版、入力の PR 情報（`.review/pr.json` の内容）
-- 承認②で固定するもの：各ブランチの最終コミット ID、各 PR の base と head、review-exp.yml のコミット。固定の後に変える場合は、変更の履歴と理由を残す
+- 各試行で対応づけて記録する：base・head の SHA、実際の差分と入力の PR 情報、実行されたワークフロー定義、Action・Claude Code CLI・モデルの版
+  - 実装：証拠の `inputs.json`（review-exp.yml の「Prepare PR data」で作り、検証して公開する）。base_sha、head_sha、PR 情報の head の OID、github.workflow_sha、github.sha、`.review/pr.diff` と `.review/pr.json` の SHA-256 と行数、作業ツリーのワークフロー定義の SHA-256、変更ファイルの一覧
+  - 公開範囲：差分と PR 情報の**内容は公開しない**（SHA-256 だけ）。内容はリポジトリにあり、base・head から再現できる。人が、`gh pr diff` の結果のハッシュと照合する
+  - 限界：run の head_sha とパス、ワークフロー定義のハッシュだけで、実行された定義の内容が確定したとは扱わない。github.workflow_sha と作業ツリーのファイルのハッシュが食い違う場合は、人が確かめる。Action は SHA、Claude Code とモデルは init で記録する
+- 承認②で固定するもの：各ブランチの最終コミット ID、各 PR の番号・base・head・変更ファイルの一覧・ラベル、review-exp.yml と summarize.jq のコミット。固定の後に変える場合は、変更の履歴と理由を残す
+- 段階3の起動前の関門（**必須**）：固定済みの PR だけにラベルを付けることを、関門が試行ごとに確かめる。比較構成では go test がリポジトリのコードを実行するため、「同一リポジトリの PR」という条件だけでは固定済みのコードに限定されない
+  - キューに、PR の番号・base SHA・head SHA・変更ファイルの一覧・ラベルを持たせる
+  - ラベルを付ける前に、`gh` で PR の状態が OPEN、base と head の SHA がキューと一致、変更ファイルの一覧が一致、すでに付いているラベルがないことを確かめる。1つでも違えば停止する
+  - ラベルを付けた後（run の完了後）に、証拠の inputs.json の base_sha・head_sha・files・pr_json_head_oid がキューと一致するかを確かめる
+  - Actions 側にも対応するチェック（固定済みの SHA の許可リスト）を置くかは、段階3で設計し、試験する。PR の head がワークフロー定義を変更できる点（pull_request イベントは、マージ結果の定義を使う）が理由である
 - 試行IDで、設定（ラベル）、run、ログ、アーティファクト、判定、品質を対応づける。再試行は新しい試行ID（`-R2` ではなく、`<元のID>-X1` のように再試行と分かる名前）にし、元の記録を上書きしない
 - 段階3では、予備実験のループ（review-prelim-loop）を一般化して使う：キューにテスト用 PR の番号とラベルを持たせ、関門が PR ごとに head とラベルを確かめる
 - 必要な証拠（関門が確かめる）：evidence の4ファイル（meta が今回の run・PR・head・ラベルと一致）。validation.valid が true なら review-result。exp-a-ghperm-read では post-readonly ジョブのログ（HTTP の状態）
@@ -200,6 +215,7 @@
 ## 9. 安全性
 
 - テスト用 PR は、自分たちが作って固定した同一リポジトリの PR だけ。他者の PR では実行しない（ワークフローの条件も同一リポジトリに限る）
+- 固定済みの PR だけにラベルを付ける検査は、8節の起動前の関門（必須）で行う。ワークフローの条件（同一リポジトリ）は、それだけでは固定済みのコードに限定しない
 - 比較構成では go test がリポジトリのコードを実行する。予備実験で、テストのコードから読み取り用の GITHUB_TOKEN が見えることを確かめている。本試行のテストのコードは固定済みで、トークンを出力するコードは含めない
 - 投稿用の書き込み権限は、投稿ジョブだけが持つ
 
@@ -231,3 +247,13 @@
 | 推奨4：403 以外の 4xx | 7.1 のとおり |
 | 推奨6：試行の対応づけ | base・head・差分・版・入力 PR 情報を記録（8） |
 | 承認②の条件 | コミット ID、base と head、ワークフロー定義の固定を 8 に追記 |
+
+### 12.2 2回目のレビュー（修正後GO）の反映
+
+| 指摘 | 対応 |
+|---|---|
+| Major 1：取得の有無を要約から判別できない | `summarize.jq` に固定カテゴリ（`fixed_go`・`network_marker`・`unclassified`）と、試行ごとの `past_review_access`（none_observed・marker_found・unknown）を追加。合成した7件の実行履歴で、期待どおりに分類されることを手元で確かめた。判別できないものは「不明」とし、「取得なし」とは書かない。投稿を後でまとめる方式は採らないことを固定（6.1） |
+| Major 2：入力と base・ワークフローの記録がない | 証拠に `inputs.json` を追加（base・head・workflow_sha・差分と PR 情報の SHA-256・ワークフロー定義のハッシュ・変更ファイル）。内容は公開しない。実行された定義が確定したとは扱わない（8） |
+| Major 3：固定済みコードに限定されない | 段階3の起動前の関門を必須条件にした（PR 番号・base・head・変更ファイル・ラベル）。Actions 側の許可リストは、段階3で設計・試験する（8、9） |
+| Minor 4：GitHub Permission の証拠取得 | 失敗応答のヘッダーに x-github-request-id と x-ratelimit-* を追加。段階3の最初に、機密を出さずに取得できることを確かめる。ヘッダーがなければ INCONCLUSIVE（7.1） |
+| Minor 5：書き込み経路の表現 | 「確認したトークン・MCP・操作の範囲で調べる」に変更。ほかに経路がないことの証明ではないと明記（7.1） |
