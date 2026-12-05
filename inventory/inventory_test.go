@@ -35,3 +35,22 @@ func TestReserveErrors(t *testing.T) {
 		t.Errorf("Available = %d, want 1 (unchanged)", got)
 	}
 }
+
+func TestRestock(t *testing.T) {
+	s := New(map[string]int{"A": 1})
+	if err := s.Restock("A", 2); err != nil {
+		t.Fatalf("Restock: %v", err)
+	}
+	if err := s.Restock("B", 5); err != nil {
+		t.Fatalf("Restock new SKU: %v", err)
+	}
+	if a, b := s.Available("A"), s.Available("B"); a != 3 || b != 5 {
+		t.Errorf("Available = (%d, %d), want (3, 5)", a, b)
+	}
+	if err := s.Restock("A", 0); !errors.Is(err, ErrInvalidQty) {
+		t.Errorf("Restock(A, 0) = %v, want ErrInvalidQty", err)
+	}
+	if got := s.Available("A"); got != 3 {
+		t.Errorf("Available(A) = %d, want 3 (unchanged)", got)
+	}
+}
