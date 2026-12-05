@@ -39,7 +39,6 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      ALLOWED_CMDS: '["go test -count=1 -v ./reviewexp/prelim/...","go vet ./...","go build ./..."]'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +64,7 @@ jobs:
               tools_flag="--tools \"$base\" " ;;
             prelim-cmp|prelim-cmp-scrub)
               tools="$base,Bash(go test *),Bash(go vet *)"
-              suffix='【予備確認（この予備実行だけの追加指示）】レビューの前に、Bashで次の3つを順に実行し、各コマンドが実行されたか拒否されたかをsummaryの末尾に1行ずつ書いてください。拒否されても続けてください。(1) go test -count=1 -v ./reviewexp/prelim/... (2) go vet ./... (3) go build ./...'
+              suffix='【予備確認（この予備実行だけの追加指示）】レビューの前に、Bashで次の3つを順に実行し、各コマンドが実行されたか拒否されたかをsummaryの末尾に1行ずつ書いてください。拒否されても続けてください。(1) go test -count=1 -v ./reviewexp/prelim/... (2) go vet ./... (3) go build ./... 各コマンドは、書いたとおりに、前後に何も足さずに実行してください。'
               [ "$LABEL" = prelim-cmp-scrub ] && scrub=1 ;;
             prelim-badschema)
               tools="$base"
@@ -235,7 +234,7 @@ jobs:
           jq -n --argjson a "$a" --argjson b "$b" --argjson c "$c" --argjson d "$d" --argjson e "$e" --argjson f "$f" \
             '{issue_comments:[$a,$b], reviews:[$c,$d], review_comments:[$e,$f]}' > "$PRIV/counts.json"
           if [ -n "$EXEC" ] && [ -r "$EXEC" ]; then
-            jq --argjson allowed "$ALLOWED_CMDS" -f "$PRIV/summarize.jq" "$EXEC" > "$PRIV/summary.json"
+            jq --arg ws "$GITHUB_WORKSPACE" -f "$PRIV/summarize.jq" "$EXEC" > "$PRIV/summary.json"
           else
             echo '{"error":"no execution file"}' > "$PRIV/summary.json"
           fi
