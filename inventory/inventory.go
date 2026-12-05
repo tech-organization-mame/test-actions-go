@@ -28,7 +28,7 @@ func New(initial map[string]int) *Store {
 	return s
 }
 
-// Available は、sku の在庫数を返す。未登録なら 0 を返す。
+// Available は、sku の在庫数を返す。未登録の sku には 0 を返す。
 func (s *Store) Available(sku string) int {
 	return s.stock[sku]
 }
