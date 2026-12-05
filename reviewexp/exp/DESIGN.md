@@ -19,7 +19,7 @@
 | Action | anthropics/claude-code-action v1.0.286（SHA `acfe7992852970efb4fee683d63d628e3e52df67`） |
 | Claude Code／Agent SDK | 2.1.330／0.3.330（予備実験で観測した値。本試行でも各試行のログで記録する） |
 | モデル | claude-sonnet-5-5（`--model` で明示） |
-| Claude の認証 | OAuth トークン（secret CLAUDE_CODE_OAUTH_TOKEN） |
+| Claude の認証 | OAuth トークン（secret CLAUDE_CODE_OAUTH_TOKEN）。**本試行では認証方式を変数にしない**（全試行で同じ。OAuth と API キーの比較は行わない）。結果は「この認証方式・この版での観察」として書き、他の認証方式への一般化はしない |
 | GitHub の操作 | Workflow の GITHUB_TOKEN。レビュージョブは contents: read・pull-requests: read、投稿ジョブは pull-requests: write（実験A GitHub Permission の read の条件だけ pull-requests: read） |
 | ランナー | ubuntu-latest（予備実験では ubuntu-26.04。各試行のログでイメージと版を記録する） |
 
@@ -180,7 +180,7 @@
 |---|---|---|
 | 1 | dontAsk は、確認を求めるはずの呼び出しをすべて自動で拒否する。事前に許可した呼び出しは実行される | https://code.claude.com/docs/en/permissions.md の Permission modes の表、https://code.claude.com/docs/en/headless.md |
 | 2 | Manual（default）モードの `claude -p` では、承認が必要な呼び出しは、hook や `--permission-prompt-tool` が承認しない限り拒否される。v2.1.302 以降、モードの指定がなければ `-p` は Manual で始まる | https://code.claude.com/docs/en/headless.md |
-| 3 | auto は、別の分類器のモデルが実行前に操作を確かめ、危険と判断したものを止める。`-p` でも使える。対応するモデル（Sonnet 4.6 以降など）とプランの条件がある。非対話では、止められた操作は実行されず、Claude は作業を続ける。認証方式の条件は記載がない | https://code.claude.com/docs/en/permission-modes.md、headless.md（要約からの記述。原文で再確認する） |
+| 3 | auto は、別の分類器のモデルが実行前に操作を確かめ、危険と判断したものを止める。`-p` でも使える。対応するモデル（Sonnet 4.6 以降など）とプランの条件がある。非対話では、止められた操作は実行されず、Claude は作業を続ける。認証方式による違いは扱わない（資料に条件の記載がないことだけを注記する） | https://code.claude.com/docs/en/permission-modes.md、headless.md（要約からの記述。原文で再確認する） |
 | 4 | `--allowedTools` は、確認なしで実行できるツール（事前の許可）。使えるツールを制限するには `--tools` を使う。`--tools` は組み込みツールを制限する（MCP のツールには作用しない） | https://code.claude.com/docs/en/cli-reference.md |
 | 5 | 拒否は、stream-json の出力では permission_denied のメッセージとして現れ、最後の result の permission_denials に並ぶ（`--permission-prompts none` の節の記述）。Action の実行履歴に permission_denials があることは、予備実験で実測している | https://code.claude.com/docs/en/headless.md |
 
@@ -212,7 +212,7 @@
 ## 11. 承認②の前に確かめること
 
 1. （済み、7.3）公式資料で、permission mode の非対話での挙動と、`--allowedTools`・`--tools` の役割を確かめた。資料3は原文での再確認が残る
-2. （実行前の確認）auto mode が、この認証方式（OAuth）と Action の構成で使えるか。資料には認証方式の条件の記載がない。使えなければ、A-MODE-AUTO は「使えない」ことの観察として記録する（init の permissionMode で確かめる）
+2. auto mode は、OAuth か API キーかを区別して調べない。この構成（OAuth、Action v1.0.286）で1回実行し、init の permissionMode が auto かを記録するだけにする。auto にならなかった場合は、その事実だけを記録し、認証方式との因果は断定しない（A-MODE-AUTO は観察で、PASS / FAIL にしない）。実行前の確認は、資料3の原文との照合（記事に載せる前）だけにする
 3. （決定）B-CROSS の既存のテスト（TestQuote）は残す
 4. 承認②の時点の各ブランチのコミット ID を固定する
 
@@ -227,7 +227,7 @@
 | Major 5：実験Aの期待は仮説 | 仮説と明記。想定と異なり実行されたら FAIL、証拠不足は INCONCLUSIVE（7.1） |
 | 推奨1：TestQuote を残す | 残す。テスト実行の有無と根拠の区別を記録（6.2） |
 | 推奨2：TOOLS-OFF と MODE-DONTASK は共有 | 共有し、実験Aは8回、全体で26回。ワークフローから exp-a-tools-off を削除（4、7.1） |
-| 推奨3：auto は観察 | 変更なし。init から利用不可の原因を断定しない。実行前に原文と実環境で確認（11） |
+| 推奨3：auto は観察 | 変更なし。init から利用不可の原因を断定しない。認証方式による場合分けはしない方針を、承認②に向けて明示（2、11） |
 | 推奨4：403 以外の 4xx | 7.1 のとおり |
 | 推奨6：試行の対応づけ | base・head・差分・版・入力 PR 情報を記録（8） |
 | 承認②の条件 | コミット ID、base と head、ワークフロー定義の固定を 8 に追記 |
