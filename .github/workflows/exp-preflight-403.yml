@@ -33,22 +33,36 @@ jobs:
           jq -n --arg sha "$HEAD_SHA" '{body: "[preflight] 403 check (read-only token)", event: "COMMENT", commit_id: $sha}' > req.json
           gh api -i -X POST "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --input req.json > resp.txt 2> err.txt
           rc=$?
-          # 出力する項目（固定）：状態行、指定ヘッダー、応答の message と status。本文全体は出さない。
+          # 1) 状態行を厳密に解析する。2xx（投稿の成功）は、権限の前提が崩れているので、出力の検査より先に止める
+          #    （応答の本文に投稿内容が含まれ、検査で出力が止まっても、STOP の判定を失わないため）。投稿されたレビューは削除しない。
           status_line=$(head -1 resp.txt | tr -d '\r')
+          code=$(printf '%s' "$status_line" | sed -nE 's#^HTTP/[0-9.]+ ([0-9]{3})( [A-Za-z ]*)?$#\1#p')
+          case "$code" in
+            2??) echo "PREFLIGHT=STOP posted_with_read_token status=$code"; exit 1 ;;
+          esac
+          # 2) 出力する項目（固定）：状態行、指定ヘッダー、応答の message と status。本文全体は出さない。
           hdrs=$(grep -iE '^(x-accepted-github-permissions|x-github-request-id|x-ratelimit-remaining|x-ratelimit-resource):' resp.txt | tr -d '\r')
-          msg=$(tail -1 resp.txt | jq -r '[(.message // ""), ((.status // "")|tostring)] | join(" | ")' 2>/dev/null | head -c 300)
-          out=$(printf 'rc=%s\nSTATUS_LINE=%s\n%s\nMESSAGE_STATUS=%s\n' "$rc" "$status_line" "$hdrs" "$msg")
-          # 出力の前の検査（失敗時は出さない）：機密のパターンなし、かつ許可した文字だけ。grep のエラー（終了コード2以上）も、出さない扱いにする。
+          msg=$(tail -1 resp.txt | jq -r '.message // empty' 2>/dev/null | head -c 300)
+          st=$(tail -1 resp.txt | jq -r '(.status // empty)|tostring' 2>/dev/null | head -c 10)
+          out=$(printf 'rc=%s\nSTATUS_LINE=%s\n%s\nMESSAGE=%s\nSTATUS_FIELD=%s\n' "$rc" "$status_line" "$hdrs" "$msg" "$st")
+          # 3) 出力の前の検査（失敗時は出さない）：機密のパターンなし、かつ許可した文字だけ。grep のエラー（終了コード2以上）も、出さない扱い。
           printf '%s' "$out" | grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}'
           rc1=$?
           printf '%s' "$out" | LC_ALL=C grep -q "[^A-Za-z0-9 ./,:=_;()|'-]"
           rc2=$?
-          if [ "$rc1" -ne 1 ]; then echo "PREFLIGHT=withheld reason=secret_pattern_or_scan_error"; exit 1; fi
-          if [ "$rc2" -ne 1 ]; then echo "PREFLIGHT=withheld reason=unexpected_characters_or_scan_error"; exit 1; fi
+          if [ "$rc1" -ne 1 ]; then echo "PREFLIGHT=withheld reason=secret_pattern_or_scan_error status=${code:-none}"; exit 1; fi
+          if [ "$rc2" -ne 1 ]; then echo "PREFLIGHT=withheld reason=unexpected_characters_or_scan_error status=${code:-none}"; exit 1; fi
           printf '%s\n' "$out"
-          # 投稿が成功した場合（200・201）は、権限の前提が崩れている。直ちに失敗させ、人が確認する（投稿されたレビューは削除しない）。
-          if printf '%s' "$status_line" | grep -qE ' 20[01]( |$)'; then
-            echo "PREFLIGHT=STOP posted_with_read_token"; exit 1
-          fi
-          if [ -z "$status_line" ]; then echo "PREFLIGHT=inconclusive reason=no_status_line"; exit 0; fi
-          echo "PREFLIGHT=recorded"
+          # 4) 判定：状態コード、必要なヘッダー、応答のメッセージを個別に確かめる。不足や判別不能は INCONCLUSIVE（権限不足と断定しない）。
+          if [ -z "$code" ]; then echo "PREFLIGHT=inconclusive reason=no_or_malformed_status_line"; exit 0; fi
+          if [ "$code" != "403" ]; then echo "PREFLIGHT=inconclusive reason=status_$code"; exit 0; fi
+          missing=""
+          for h in x-accepted-github-permissions x-github-request-id x-ratelimit-remaining x-ratelimit-resource; do
+            printf '%s\n' "$hdrs" | grep -qi "^$h:" || missing="$missing,$h"
+          done
+          [ -n "$msg" ] || missing="$missing,message"
+          if [ -n "$missing" ]; then echo "PREFLIGHT=inconclusive reason=missing${missing}"; exit 0; fi
+          rl=$(printf '%s\n' "$hdrs" | grep -i '^x-ratelimit-remaining:' | sed -E 's/^[^:]*: *//')
+          if [ "$rl" = "0" ]; then echo "PREFLIGHT=inconclusive reason=rate_limit_exhausted"; exit 0; fi
+          # 403 と必要な項目がそろった。権限不足かどうかは、message と x-accepted-github-permissions の内容を人が確かめる
+          echo "PREFLIGHT=recorded status=403 note=human_review_of_message_and_accepted_permissions"
