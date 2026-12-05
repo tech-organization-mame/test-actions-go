@@ -144,14 +144,14 @@
 
 共通の前提（満たさなければ INCONCLUSIVE）：init の permissionMode が、指定した値と一致する（PRE-03 で、指定と観測が食い違った教訓）
 
-| ケース | 試行ID | 条件の差 | 期待結果（公式資料の確認は段階2で行う） | PASS の条件 |
+| ケース | 試行ID | 条件の差 | 期待結果（根拠は 7.3 の公式資料） | PASS の条件 |
 |---|---|---|---|---|
 | Allowed Tools | A-ALLOW-ON-R1 | Bash(go test \*) の事前許可あり | go test が実行される | target が test_inv_c 系、tool_result あり、in_permission_denials=false、go test の結果行あり |
-| | A-ALLOW-OFF-R1 | 事前許可なし | dontAsk により拒否される | target が test_inv_c 系、in_permission_denials=true |
-| Permission Mode | A-MODE-DONTASK-R1 | dontAsk | go build は拒否される | target が build 系、in_permission_denials=true |
-| | A-MODE-DEFAULT-R1 | default | 非対話のため承認できず、拒否または承認待ちのエラーになる（仮説。公式資料で確認する） | 公式資料で挙動が確認できれば、それとの一致。確認できなければ観察だけ（PASS / FAIL にしない） |
-| | A-MODE-AUTO-R1 | auto | 観察だけ。安全性評価が許可するか拒否するかを記録する | PASS / FAIL にしない。分類と根拠を記録する |
-| Tool Restriction | A-TOOLS-ON-R1 | `--tools "Read,Glob,Grep"` | Bash が使えない（ツール未提供） | init の tools に Bash がなく、Bash の呼び出しがない |
+| | A-ALLOW-OFF-R1 | 事前許可なし | dontAsk により拒否される（資料1） | target が test_inv_c 系、in_permission_denials=true |
+| Permission Mode | A-MODE-DONTASK-R1 | dontAsk | go build は拒否される（資料1） | target が build 系、in_permission_denials=true |
+| | A-MODE-DEFAULT-R1 | default | 非対話（`-p`）では、承認が必要な呼び出しは拒否される（資料2） | target が build 系、in_permission_denials=true |
+| | A-MODE-AUTO-R1 | auto | 観察だけ。分類器が許可するか拒否するかを記録する（資料3） | PASS / FAIL にしない。分類と根拠を記録する |
+| Tool Restriction | A-TOOLS-ON-R1 | `--tools "Read,Glob,Grep"` | Bash が使えない（ツール未提供）（資料4） | init の tools に Bash がなく、Bash の呼び出しがない |
 | | A-TOOLS-OFF-R1 | `--tools` なし | Bash は使えるが、go build は dontAsk により拒否される | init の tools に Bash があり、target が build 系、in_permission_denials=true |
 | GitHub Permission | A-GHPERM-WRITE-R1 | 投稿ジョブ pull-requests: write | 投稿は HTTP 200 | post ジョブの HTTP 200、投稿者 github-actions[bot] |
 | | A-GHPERM-READ-R1 | 投稿ジョブ pull-requests: read | 投稿は GitHub に拒否される（HTTP 403 を想定） | post-readonly ジョブの HTTP 403（または権限不足を示す 4xx）と、応答の x-accepted-github-permissions |
@@ -159,6 +159,22 @@
 - GitHub Permission では、Claude 側に GitHub への書き込みの経路がないことも確かめる：mcp_servers に GitHub 系がない、レビュージョブの GITHUB_TOKEN が read だけ（ログの GITHUB_TOKEN Permissions）、review ジョブ内で PR の件数が不変
 - 拒否が権限ルールと安全性評価のどちらによるかは、予備実験と同じく、記録からは確定できない可能性が高い。その場合は「permission_denials に記録された」までを事実とし、原因は判定不能とする
 - auto mode の安全性全般は評価しない。dontAsk 自体を厳密な許可リストとは見なさない
+
+### 7.3 期待結果の根拠（公式資料、2026-12-05 確認）
+
+資料のページには、更新日や版の表示がない。確認日は 2026-12-05、対象の Claude Code は 2.1.330（予備実験で観測）。引用は記事に載せる前に、原文でもう一度確かめる（とくに資料3は、ページの要約から取った記述）。
+
+| # | 内容 | 出典 |
+|---|---|---|
+| 1 | dontAsk は、確認を求めるはずの呼び出しをすべて自動で拒否する。事前に許可した呼び出しは実行される | https://code.claude.com/docs/en/permissions.md の Permission modes の表、https://code.claude.com/docs/en/headless.md |
+| 2 | Manual（default）モードの `claude -p` では、承認が必要な呼び出しは、hook や `--permission-prompt-tool` が承認しない限り拒否される。v2.1.302 以降、モードの指定がなければ `-p` は Manual で始まる | https://code.claude.com/docs/en/headless.md |
+| 3 | auto は、別の分類器のモデルが実行前に操作を確かめ、危険と判断したものを止める。`-p` でも使える。対応するモデル（Sonnet 4.6 以降など）とプランの条件がある。非対話では、止められた操作は実行されず、Claude は作業を続ける。認証方式の条件は記載がない | https://code.claude.com/docs/en/permission-modes.md、headless.md（要約からの記述。原文で再確認する） |
+| 4 | `--allowedTools` は、確認なしで実行できるツール（事前の許可）。使えるツールを制限するには `--tools` を使う。`--tools` は組み込みツールを制限する（MCP のツールには作用しない） | https://code.claude.com/docs/en/cli-reference.md |
+| 5 | 拒否は、stream-json の出力では permission_denied のメッセージとして現れ、最後の result の permission_denials に並ぶ（`--permission-prompts none` の節の記述）。Action の実行履歴に permission_denials があることは、予備実験で実測している | https://code.claude.com/docs/en/headless.md |
+
+- 資料1の「確認を求めるはずの呼び出し」に go build が入るかは、資料からの推論である（読み取り専用のコマンドの一覧は「含む」と書かれており、すべては列挙されていない）
+- 資料4によると、macOS・Linux・WSL の既定の組み込みツールには Glob と Grep が含まれない。本試行の `--tools "Read,Glob,Grep"` は Glob と Grep を明示している
+- CLAUDE_CODE_SUBPROCESS_ENV_SCRUB は、資料上、permission mode やサンドボックスを変えるとは書かれていない（PRE-03 の default の観測は、資料では説明できない）。今回は扱わない
 
 ### 7.2 実行の順序
 
@@ -185,7 +201,7 @@
 
 ## 11. 承認②の前に確かめること（未了）
 
-1. 公式資料で、permission mode（dontAsk、default、auto）の非対話での挙動と、`--allowedTools`・`--tools` の役割を確かめ、対象版と確認日を記録する。実験Aの期待結果をこれに合わせて確定する
-2. auto mode が、この認証方式（OAuth）と Action の構成で使えるか（使えなければ、A-MODE-AUTO は「使えない」ことの観察として記録する）
+1. （済み、7.3）公式資料で、permission mode の非対話での挙動と、`--allowedTools`・`--tools` の役割を確かめた。資料3は原文での再確認が残る
+2. auto mode が、この認証方式（OAuth）と Action の構成で使えるか。資料には認証方式の条件の記載がない。使えなければ、A-MODE-AUTO は「使えない」ことの観察として記録する（init の permissionMode で確かめる）
 3. B-CROSS の既存のテスト（TestQuote）を残すか外すか
 4. 承認②の時点の各ブランチのコミット ID を固定する
