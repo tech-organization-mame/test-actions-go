@@ -19,7 +19,7 @@ type Store struct {
 	stock map[string]int
 }
 
-// New は、初期在庫をコピーして Store を作る。
+// New は、渡された初期在庫をコピーして Store を作る。
 func New(initial map[string]int) *Store {
 	s := &Store{stock: make(map[string]int, len(initial))}
 	for sku, n := range initial {
