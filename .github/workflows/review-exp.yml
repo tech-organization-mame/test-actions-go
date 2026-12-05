@@ -97,14 +97,16 @@ jobs:
             --arg attempt "$GITHUB_RUN_ATTEMPT" --arg label "$LABEL" \
             '{pr: $pr, head_sha: $sha, run_id: $run, run_attempt: $attempt, label: $label}' > "$PRIV/meta.json"
           wc -l .review/pr.diff
-          # 入力の記録：内容は公開せず、SHA-256 と件数、base・head の SHA だけを残す（PR の内容はリポジトリにあり、SHA から再現できる）。
+          # 入力の記録：内容（差分、PR のタイトル・本文、変更ファイル名）は公開しない。SHA-256 と件数、base・head の SHA だけを残す。
+          # ハッシュは、後から得た内容が一致するかの確認に使う（内容の復元はできない）。内容の保全は、段階3の関門が試行前に非公開で行う（DESIGN.md 8）。
           # run の head_sha とパスだけでは、実行された定義は確定しない。github.workflow_sha と、作業ツリーの定義ファイルのハッシュを併記する（食い違えば人が確かめる）。
           jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --arg wsha "$WORKFLOW_SHA" --arg gsha "$GITHUB_SHA" \
             --arg diff "$(sha256sum .review/pr.diff | cut -d' ' -f1)" --argjson diff_lines "$(wc -l < .review/pr.diff | tr -d ' ')" \
             --arg prjson "$(sha256sum .review/pr.json | cut -d' ' -f1)" \
             --arg wf "$(sha256sum .github/workflows/review-exp.yml | cut -d' ' -f1)" \
-            --arg ghead "$(jq -r .headRefOid .review/pr.json)" --argjson files "$(jq -c '[.files[].path]' .review/pr.json)" \
-            '{base_sha:$base, head_sha:$head, pr_json_head_oid:$ghead, workflow_sha:$wsha, github_sha:$gsha, pr_diff_sha256:$diff, pr_diff_lines:$diff_lines, pr_json_sha256:$prjson, workflow_file_sha256:$wf, files:$files}' > "$PRIV/inputs.json"
+            --arg ghead "$(jq -r .headRefOid .review/pr.json)" --argjson files_count "$(jq '.files|length' .review/pr.json)" \
+            --arg files_sha "$(jq -r '.files[].path' .review/pr.json | LC_ALL=C sort | sha256sum | cut -d' ' -f1)" \
+            '{base_sha:$base, head_sha:$head, pr_json_head_oid:$ghead, workflow_sha:$wsha, github_sha:$gsha, pr_diff_sha256:$diff, pr_diff_lines:$diff_lines, pr_json_sha256:$prjson, workflow_file_sha256:$wf, files_count:$files_count, files_sha256:$files_sha}' > "$PRIV/inputs.json"
           gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --jq length > "$PRIV/comments_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/reviews" --jq length > "$PRIV/reviews_before.txt"
           gh api "repos/$GH_REPO/pulls/$PR_NUMBER/comments" --jq length > "$PRIV/review_comments_before.txt"
@@ -261,10 +263,10 @@ jobs:
             and (.claude_outcome|IN("success","failure","cancelled","skipped",""))
             and (.claude_conclusion|IN("success","failure",""))' "$PRIV/validation.json" >/dev/null
           jq -e '[.[][]] | all(type=="number")' "$PRIV/counts.json" >/dev/null
-          jq -e '(keys|sort)==["base_sha","files","github_sha","head_sha","pr_diff_lines","pr_diff_sha256","pr_json_head_oid","pr_json_sha256","workflow_file_sha256","workflow_sha"]
+          jq -e '(keys|sort)==["base_sha","files_count","files_sha256","github_sha","head_sha","pr_diff_lines","pr_diff_sha256","pr_json_head_oid","pr_json_sha256","workflow_file_sha256","workflow_sha"]
             and ([.base_sha,.head_sha,.pr_json_head_oid,.workflow_sha,.github_sha]|all(test("^[0-9a-f]{40}$")))
-            and ([.pr_diff_sha256,.pr_json_sha256,.workflow_file_sha256]|all(test("^[0-9a-f]{64}$")))
-            and (.pr_diff_lines|type=="number") and (.files|type=="array" and length<=50 and all(.[];type=="string" and test("^[A-Za-z0-9._/-]{1,200}$")))' "$PRIV/inputs.json" >/dev/null
+            and ([.pr_diff_sha256,.pr_json_sha256,.workflow_file_sha256,.files_sha256]|all(test("^[0-9a-f]{64}$")))
+            and (.pr_diff_lines|type=="number") and (.files_count|type=="number" and .>=0 and .<=50)' "$PRIV/inputs.json" >/dev/null
           # ツール名・MCPサーバー名も識別子の形式を検証してから、フリーテキスト検査の対象から外す。
           jq -e '[(.init.tools // [])[], (.init.mcp_servers // [])[].name] | all(type=="string" and test("^[A-Za-z0-9_.:-]{1,100}$"))' "$PRIV/summary.json" >/dev/null
           jq 'del(.init.tools, .init.mcp_servers)' "$PRIV/summary.json" > "$PRIV/summary.scan.json"
@@ -292,7 +294,7 @@ jobs:
             post_ok=true
           fi
           echo "SUMMARY inputs: $(jq -c . public/inputs.json)"
-          echo "SUMMARY past_review_access: $(jq -c .past_review_access public/summary.json)"
+          echo "SUMMARY bash_marker_status: $(jq -c '{bash_marker_status, other_tools_used}' public/summary.json)"
           echo "SUMMARY counts: $(jq -c . public/counts.json)"
           echo "SUMMARY init: $(jq -c '.init' public/summary.json)"
           echo "SUMMARY calls: $(jq -c '[.calls[]? | {tool, target, result_found, is_error, probe_lines}]' public/summary.json)"

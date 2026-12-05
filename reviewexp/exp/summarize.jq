@@ -28,7 +28,8 @@ def candidates:
   | [ {k: "", c: ""}, {k: "+redirect", c: " 2>&1"}, {k: "+redirect+or_true", c: " 2>&1 || true"}, {k: "+or_true", c: " || true"} ] as $suf
   | [ $base[] as $b | $pre[] as $p | $suf[] as $x | {label: ($b.k + $p.k + $x.k), cmd: ($p.c + $b.c + $x.c)} ];
 def cmd_class: . as $c | if type != "string" then "unknown" else ([candidates[] | select(.cmd == $c) | .label] | .[0] // "unknown") end;
-# 過去のレビュー等を GitHub から取得した形跡の分類（固定の語だけを出力。コマンド文字列は残さない）。
+# Bash の呼び出しについて、GitHub から取得した「印」の分類（固定の語だけを出力。コマンド文字列は残さない）。
+# 分類の範囲：Bash のコマンド文字列だけ。Bash 以外のツール（other_tools_used に別に記録）や、実行された Go コード内部の通信は見ていない。
 #   fixed_go          ：事前に定義した Go コマンドの候補と完全一致（取得の操作を含まない）
 #   network_marker    ：gh・curl・wget・ssh・git・GitHub の URL／トークン名などの印を含む（取得したとは限らない。人が確かめる）
 #   unclassified      ：上のどちらでもない。**「取得なし」とは扱わない**（不明）
@@ -67,13 +68,16 @@ def probe_line:
           result_length: ($text | length),
           probe_lines: (if $u.name == "Bash" then [$text | split("\n")[] | select(probe_line) | sub("^\\s+"; "")] | .[0:40] else [] end)
         } ],
-    # 独立性の記録（過去のレビューの取得）：Bash を使っていなければ none_observed。
-    # すべての Bash が fixed_go なら none_observed。network_marker があれば marker_found（その試行は INCONCLUSIVE）。
-    # それ以外（unclassified が1件でもある）は unknown：取得の有無を確認できない。「なし」とは書かない。
-    past_review_access: ( [ $uses[] | select(.name == "Bash") | (.input.command | fetch_class) ] as $f
-        | if ($f | length) == 0 then "none_observed"
+    # Bash の印の記録。「過去のレビューの取得がなかった」ことの証拠ではない。
+    #   no_marker_observed：Bash なし、またはすべて fixed_go（Bash で取得を示す印は観測されなかった）
+    #   marker_found      ：network_marker が1件でもある（その試行は品質 INCONCLUSIVE）
+    #   unknown           ：unclassified が1件でもある（比較条件の独立性を確認できていない試行）
+    # Bash 以外のツールの使用は other_tools_used に記録する（識別子の形式の名前だけ）。
+    other_tools_used: ([ $uses[] | .name | select(IN("Bash", "Read", "Glob", "Grep") | not) | if test("^[A-Za-z0-9_.:-]{1,100}$") then . else "[omitted]" end ] | unique),
+    bash_marker_status: ( [ $uses[] | select(.name == "Bash") | (.input.command | fetch_class) ] as $f
+        | if ($f | length) == 0 then "no_marker_observed"
           elif ($f | any(. == "network_marker")) then "marker_found"
-          elif ($f | all(. == "fixed_go")) then "none_observed"
+          elif ($f | all(. == "fixed_go")) then "no_marker_observed"
           else "unknown" end ),
     result: ([.[] | select(.type == "result")][0]
              | {subtype, is_error, num_turns, total_cost_usd, duration_ms,

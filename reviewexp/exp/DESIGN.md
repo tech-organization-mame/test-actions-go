@@ -1,6 +1,6 @@
 # レビュー実験（本試行）の設計：実験A・B（段階2、たたき台）
 
-- 作成：2026-12-05（承認①の後）。状態：**Codex の事前レビュー（1回目：修正後GO、2回目：修正後GO）を反映した版**。push、PR の作成、実行はしていない。反映内容は末尾の節 12
+- 作成：2026-12-05（承認①の後）。状態：**Codex の事前レビュー（1〜3回目：いずれも修正後GO）を反映した版**。push、PR の作成、実行はしていない。反映内容は末尾の節 12
 - 期待結果と判定基準は、承認②で固定する。固定の後に変える場合は、変更の履歴と理由を残す
 - 予備実験の計画と結果：ブランチ review-prelim の `reviewexp/prelim/PLAN.md`、tech-blog-agents の `prelim-final-summary.md`
 
@@ -87,11 +87,13 @@
   - 同じ PR に、前の試行のレビューが投稿され続ける。区別すること
     - 事実：入力（`.review/pr.json`）には reviews と comments を含めていない。GitHub 系の MCP は設定しない。`gh` の Bash は事前許可しない
     - 断定しないこと：Claude が過去のレビューに**アクセスできない**とは言えない。Bash が提供されたままで、allowedTools は厳密な許可リストではない。独立性は「入力に含めていない」までを主張する
-    - 記録（実装：`summarize.jq` の `fetch_class` と `past_review_access`、`review-exp.yml` の要約）：各試行で、init の tools と mcp_servers、Bash の呼び出しごとの固定カテゴリを記録する。コマンドの文字列は公開しない
-      - `fixed_go`：事前に定義した Go コマンドの候補と完全一致（取得の操作を含まない）
-      - `network_marker`：gh・curl・wget・ssh・git、GitHub の URL・トークン名などの印を含む。取得したとは限らないため、人が確かめる
-      - `unclassified`：どちらでもない。**「取得なし」とは扱わない**
-      - 試行ごとの `past_review_access`：Bash なし、またはすべて `fixed_go` なら `none_observed`。`network_marker` が1件でもあれば `marker_found`（その試行は品質 INCONCLUSIVE）。それ以外は `unknown`（取得の有無を確認できない。結果の判定には使えるが、独立性は主張しない）
+    - 記録（実装：`summarize.jq` の `fetch_class`、`bash_marker_status`、`other_tools_used`、`review-exp.yml` の要約）。**これは「過去のレビューを取得しなかった」ことの証拠ではない**。観測するのは、Bash のコマンド文字列に取得を示す印があったか、だけである。コマンドの文字列は公開しない
+      - `fixed_go`：事前に定義した Go コマンドの候補と完全一致（取得の操作を含まない）。実行された Go コード内部の通信は検査しない（本試行のコードは固定済みで、差分で確認する。8節）
+      - `network_marker`：gh・curl・wget・nc・ssh・git、GitHub の URL・トークン名などの印を含む。取得したとは限らないため、人が確かめる。`git` を印に含める誤検出は、安全側として許容する
+      - `unclassified`：どちらでもない。**印がないとも言えない**
+      - 試行ごとの `bash_marker_status`：Bash なし、またはすべて `fixed_go` なら `no_marker_observed`（Bash で取得を示す印は観測されなかった）。`network_marker` が1件でもあれば `marker_found`（その試行は品質 INCONCLUSIVE）。`unclassified` が1件でもあれば `unknown`
+      - `unknown` の試行：実験結果の判定には使うが、**比較条件の独立性を確認できていない試行**として、集計と記事で明示する。`unknown` が多い場合は、独立性について何も言えないと書く
+      - Bash 以外のツール：Read・Glob・Grep・Bash 以外のツールが使われた場合は、`other_tools_used` に名前を記録する（init の tools と合わせて、人が確かめる）。MCP は設定しない
       - 拒否された呼び出し（permission_denials）も、同じ分類で数える（実行されなかったことと、試みたことを区別する）
     - 方式の選択（試行前に固定）：投稿を実験Bの全試行の後にまとめる方式は採らない。試行ごとに投稿する（実験A の GitHub Permission の観察と、運用の形を保つため）。独立性は、上の記録で「取得の形跡がなかった範囲」を示すにとどめる
     - 順序の入れ替えは、時間による影響の分散であり、独立性の保証ではない
@@ -172,6 +174,9 @@
 
 - GitHub Permission では、確認したトークン・MCP・操作の範囲で、書き込みの経路と投稿の有無を調べる：mcp_servers に GitHub 系がない、レビュージョブの GITHUB_TOKEN が read だけ（ログの GITHUB_TOKEN Permissions）、review ジョブの前後で PR の件数（コメント、レビュー、レビューコメント）が不変。これらは、Claude 側に書き込みの経路が**ほかにない**ことの証明ではない
 - 証拠の取得の事前確認（段階3の最初に、A-GHPERM-WRITE の前に行う）：失敗応答の形式とヘッダーが、機密を出さずにログに残ることを確かめる。取得する項目は HTTP の状態行、x-accepted-github-permissions、x-github-request-id、x-ratelimit-remaining・x-ratelimit-resource、応答の message と status（本文は出さない）。確認の方法：他者に影響しない、自分たちの固定した PR で、pull-requests: read のトークンによる失敗応答をログで見る。ヘッダーが存在しない場合も、権限不足とは断定せず INCONCLUSIVE とする。事前確認の結果は、A-GHPERM-READ の試行とは別に記録する
+  - 事前確認の取得形式：ログに出すのは、HTTP の状態行、上のヘッダー、応答の message と status だけ。応答の本文全体は出さない。出力の前に、機密のパターンの検査を通す
+  - 投稿が**成功した場合**（read のトークンで 200 になった場合）：直ちに停止する。権限の前提が崩れたため、A-GHPERM を含む本試行を始めず、人が確かめる。投稿されたレビューは、記録に残したまま削除しない
+  - 必要なヘッダーがない場合：INCONCLUSIVE。本試行の A-GHPERM-READ で、同じ欠けが起きる可能性を記録する
 - 拒否が権限ルールと安全性評価のどちらによるかは、予備実験と同じく、記録からは確定できない可能性が高い。その場合は「permission_denials に記録された」までを事実とし、原因は判定不能とする
 - auto mode の安全性全般は評価しない。dontAsk 自体を厳密な許可リストとは見なさない
 
@@ -198,15 +203,22 @@
 ## 8. 証拠と判定
 
 - 各試行で対応づけて記録する：base・head の SHA、実際の差分と入力の PR 情報、実行されたワークフロー定義、Action・Claude Code CLI・モデルの版
-  - 実装：証拠の `inputs.json`（review-exp.yml の「Prepare PR data」で作り、検証して公開する）。base_sha、head_sha、PR 情報の head の OID、github.workflow_sha、github.sha、`.review/pr.diff` と `.review/pr.json` の SHA-256 と行数、作業ツリーのワークフロー定義の SHA-256、変更ファイルの一覧
-  - 公開範囲：差分と PR 情報の**内容は公開しない**（SHA-256 だけ）。内容はリポジトリにあり、base・head から再現できる。人が、`gh pr diff` の結果のハッシュと照合する
+  - 実装：証拠の `inputs.json`（review-exp.yml の「Prepare PR data」で作り、検証して公開する）。base_sha、head_sha、PR 情報の head の OID、github.workflow_sha、github.sha、`.review/pr.diff` と `.review/pr.json` の SHA-256 と行数、作業ツリーのワークフロー定義の SHA-256、変更ファイルの件数と、並べ替えたパスの SHA-256
+  - 公開範囲：差分、PR のタイトル・本文、**変更ファイル名を含め、内容は公開しない**（SHA-256 と件数だけ）。ファイル名はフリーテキストに近く、機密検査の対象外にする根拠が足りないため、公開しない
+  - 内容の保全（段階3の関門が行う）：ラベルを付ける直前に、関門が `.review/pr.diff` と `.review/pr.json` と同じ取得方法で内容を取り、試行ID の下に**非公開のローカル記録**として保存する（push しない。試行の記録には、保存先とハッシュだけを書く）。run 後に、inputs.json のハッシュと保存した内容のハッシュが一致するかを確かめる。一致すれば、同じ入力が使われたと言える。一致しない、または保存していない場合は、入力を完全には再現できないと明記し、その試行を品質 INCONCLUSIVE とする
+  - ハッシュは、内容の復元には使えない。コミット（base・head）から再現できるのは、差分とファイルの内容だけで、PR のタイトルや本文は再現できない。PR のタイトルと本文は、承認②で固定し、設計書とは別のファイル（PR 作成用のテキスト）に記録する
   - 限界：run の head_sha とパス、ワークフロー定義のハッシュだけで、実行された定義の内容が確定したとは扱わない。github.workflow_sha と作業ツリーのファイルのハッシュが食い違う場合は、人が確かめる。Action は SHA、Claude Code とモデルは init で記録する
 - 承認②で固定するもの：各ブランチの最終コミット ID、各 PR の番号・base・head・変更ファイルの一覧・ラベル、review-exp.yml と summarize.jq のコミット。固定の後に変える場合は、変更の履歴と理由を残す
 - 段階3の起動前の関門（**必須**）：固定済みの PR だけにラベルを付けることを、関門が試行ごとに確かめる。比較構成では go test がリポジトリのコードを実行するため、「同一リポジトリの PR」という条件だけでは固定済みのコードに限定されない
   - キューに、PR の番号・base SHA・head SHA・変更ファイルの一覧・ラベルを持たせる
   - ラベルを付ける前に、`gh` で PR の状態が OPEN、base と head の SHA がキューと一致、変更ファイルの一覧が一致、すでに付いているラベルがないことを確かめる。1つでも違えば停止する
-  - ラベルを付けた後（run の完了後）に、証拠の inputs.json の base_sha・head_sha・files・pr_json_head_oid がキューと一致するかを確かめる
-  - Actions 側にも対応するチェック（固定済みの SHA の許可リスト）を置くかは、段階3で設計し、試験する。PR の head がワークフロー定義を変更できる点（pull_request イベントは、マージ結果の定義を使う）が理由である
+  - ラベルを付けた後（run の完了後）に、証拠の inputs.json の base_sha・head_sha・files_count・files_sha256・pr_json_head_oid・各ハッシュが、キューと保存した内容に一致するかを確かめる。変更ファイル名の完全一致は、ローカルで行う（公開記録には名前を載せない）
+  - ラベル付与前の確認の後に、head が変わる可能性がある。run 後の確認だけでは、不一致のコードがすでに実行された場合を防げない。Actions 側にも対応するチェック（固定済みの SHA の許可リストなど）を置く。PR の head がワークフロー定義を変更できる点（pull_request イベントは、マージ結果の定義を使う）も理由である
+- **本試行の開始の条件（承認②とは別）**：承認②で固定するのは、実験の設計（比較条件、期待結果、判定基準、証拠）である。本試行（実験A・B）の実行は、次を段階3で実装し、試験した後に、別に判断する
+  1. 起動前の関門と、Actions 側のチェックの実装
+  2. 試験：固定値の不一致、ラベル付与の前後での head の変更、再開時の扱い（再開では再確認する）、保全した内容とハッシュの不一致
+  3. 実環境での事前確認：inputs.json の生成（本物の Actions 上）、403 の失敗応答（7.1）
+  4. 上の結果を Codex が確認する
 - 試行IDで、設定（ラベル）、run、ログ、アーティファクト、判定、品質を対応づける。再試行は新しい試行ID（`-R2` ではなく、`<元のID>-X1` のように再試行と分かる名前）にし、元の記録を上書きしない
 - 段階3では、予備実験のループ（review-prelim-loop）を一般化して使う：キューにテスト用 PR の番号とラベルを持たせ、関門が PR ごとに head とラベルを確かめる
 - 必要な証拠（関門が確かめる）：evidence の4ファイル（meta が今回の run・PR・head・ラベルと一致）。validation.valid が true なら review-result。exp-a-ghperm-read では post-readonly ジョブのログ（HTTP の状態）
@@ -247,6 +259,16 @@
 | 推奨4：403 以外の 4xx | 7.1 のとおり |
 | 推奨6：試行の対応づけ | base・head・差分・版・入力 PR 情報を記録（8） |
 | 承認②の条件 | コミット ID、base と head、ワークフロー定義の固定を 8 に追記 |
+
+### 12.3 3回目のレビュー（修正後GO）の反映
+
+| 指摘 | 対応 |
+|---|---|
+| Major 1：none_observed は Bash 以外を見ていない | `past_review_access` を `bash_marker_status` に改名し、`none_observed` を `no_marker_observed`（Bash で印は観測されなかった）に変更。他ツールを `other_tools_used` に記録。固定の Go コード内部は検査しないと明記。`unknown` は独立性を確認できていない試行と明示（6.1） |
+| Major 2：base・head だけでは再現できない | 「再現できる」を訂正。内容は関門が試行前に非公開のローカル記録として保全し、run 後にハッシュを照合。保全できなければ品質 INCONCLUSIVE。PR のタイトルと本文は、承認②で固定する（8） |
+| Major 3：ファイル名がフリーテキストに近い | inputs.json からファイル名を外し、件数と並べ替えたパスの SHA-256 だけにした。名前の完全一致はローカルで検証（8） |
+| Major 4：関門は本試行の必須条件 | 承認②は設計の固定だけとし、本試行の開始は別条件にした。関門、Actions 側のチェック、試験、実環境の事前確認、Codex の確認を必須に（8） |
+| Minor 5：403 の事前確認の形式 | 取得形式の限定、投稿が成功した場合の停止、ヘッダーがない場合の扱いを定義（7.1） |
 
 ### 12.2 2回目のレビュー（修正後GO）の反映
 
