@@ -36,7 +36,7 @@ jobs:
           # 1) 状態行を厳密に解析する。2xx（投稿の成功）は、権限の前提が崩れているので、出力の検査より先に止める
           #    （応答の本文に投稿内容が含まれ、検査で出力が止まっても、STOP の判定を失わないため）。投稿されたレビューは削除しない。
           status_line=$(head -1 resp.txt | tr -d '\r')
-          code=$(printf '%s' "$status_line" | sed -nE 's#^HTTP/[0-9.]+ ([0-9]{3})( [A-Za-z ]*)?$#\1#p')
+          code=$(printf '%s' "$status_line" | sed -nE 's#^HTTP/[0-9.]+ ([0-9]{3})( .*)?$#\1#p')
           case "$code" in
             2??) echo "PREFLIGHT=STOP posted_with_read_token status=$code"; exit 1 ;;
           esac
