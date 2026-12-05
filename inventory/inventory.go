@@ -49,3 +49,14 @@ func (s *Store) Reserve(sku string, qty int) error {
 	s.stock[sku] = n - qty
 	return nil
 }
+
+// ReserveAll は、注文のすべての行を引き当てる。
+// 1行でも引き当てられない場合は、どの行も引き当てずに、その行のエラーを返す。
+func (s *Store) ReserveAll(items []Item) error {
+	for _, it := range items {
+		if err := s.Reserve(it.SKU, it.Qty); err != nil {
+			return err
+		}
+	}
+	return nil
+}
