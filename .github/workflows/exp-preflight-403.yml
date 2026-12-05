@@ -38,13 +38,13 @@ jobs:
           hdrs=$(grep -iE '^(x-accepted-github-permissions|x-github-request-id|x-ratelimit-remaining|x-ratelimit-resource):' resp.txt | tr -d '\r')
           msg=$(tail -1 resp.txt | jq -r '[(.message // ""), ((.status // "")|tostring)] | join(" | ")' 2>/dev/null | head -c 300)
           out=$(printf 'rc=%s\nSTATUS_LINE=%s\n%s\nMESSAGE_STATUS=%s\n' "$rc" "$status_line" "$hdrs" "$msg")
-          # 出力の前の検査：許可した文字だけ、かつ機密のパターンなし。通らない場合は、内容を出さない。
-          if printf '%s' "$out" | grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}'; then
-            echo "PREFLIGHT=withheld reason=secret_pattern"; exit 1
-          fi
-          if printf '%s' "$out" | LC_ALL=C grep -qvE '^[A-Za-z0-9 ./,:=_;()|<>"-]{0,300}$'; then
-            echo "PREFLIGHT=withheld reason=unexpected_characters"; exit 1
-          fi
+          # 出力の前の検査（失敗時は出さない）：機密のパターンなし、かつ許可した文字だけ。grep のエラー（終了コード2以上）も、出さない扱いにする。
+          printf '%s' "$out" | grep -qE 'gh[pousr]_[A-Za-z0-9]{8,}|github_pat_|sk-ant-|x-access-token:|[A-Za-z0-9_+=-]{40,}'
+          rc1=$?
+          printf '%s' "$out" | LC_ALL=C grep -q "[^A-Za-z0-9 ./,:=_;()|'-]"
+          rc2=$?
+          if [ "$rc1" -ne 1 ]; then echo "PREFLIGHT=withheld reason=secret_pattern_or_scan_error"; exit 1; fi
+          if [ "$rc2" -ne 1 ]; then echo "PREFLIGHT=withheld reason=unexpected_characters_or_scan_error"; exit 1; fi
           printf '%s\n' "$out"
           # 投稿が成功した場合（200・201）は、権限の前提が崩れている。直ちに失敗させ、人が確認する（投稿されたレビューは削除しない）。
           if printf '%s' "$status_line" | grep -qE ' 20[01]( |$)'; then
